@@ -1,6 +1,7 @@
 import os
 import sys
 import json
+import contextlib
 import torch
 import torch.distributed as dist
 from torch.nn.parallel import DistributedDataParallel as DDP
@@ -52,10 +53,17 @@ def main():
         sampler.set_epoch(epoch)
         log[epoch] = {}
         for batch_idx, (X, y) in enumerate(loader):
-            optimizer.zero_grad()
-            pred = model(X)
-            loss = loss_fn(pred, y)
-            loss.backward()
+            if batch_idx % CONFIG["grad_accum_steps"] == 0:
+                optimizer.zero_grad()
+
+            last_batch = (
+                batch_idx % CONFIG["grad_accum_steps"] == CONFIG["grad_accum_steps"] - 1
+            )
+
+            with model.no_sync() if not last_batch else contextlib.nullcontext():
+                pred = model(X)
+                loss = loss_fn(pred, y)
+                loss.backward()
 
             log[epoch][batch_idx] = {
                 "params": {
@@ -67,7 +75,8 @@ def main():
                 },
             }
 
-            optimizer.step()
+            if last_batch:
+                optimizer.step()
 
     torch.save(log, f"{save_path}.rank{rank}")
 

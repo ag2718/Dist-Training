@@ -31,13 +31,23 @@ def main():
         CONFIG["num_layers"],
     )
 
+    REDUCE_CURRENT_BATCH = False
+
     # Register gradient hooks to do all-reduce after backward on gradient
-    def all_reduce_param_grad(grad):
-        dist.all_reduce(grad, op=dist.ReduceOp.AVG)
-        return grad
+    def make_all_reduce_param_grad(p):
+
+        def all_reduce_param_grad(grad):
+            if REDUCE_CURRENT_BATCH:
+                curr = p.grad if p.grad is not None else torch.zeros_like(grad)
+                total = curr + grad
+                dist.all_reduce(total, op=dist.ReduceOp.AVG)
+                return total - curr
+            return grad
+
+        return all_reduce_param_grad
 
     for p in model.parameters():
-        p.register_hook(all_reduce_param_grad)
+        p.register_hook(make_all_reduce_param_grad(p))
     ###################
 
     dataset = generate_dataset(
@@ -58,9 +68,17 @@ def main():
     for epoch in range(CONFIG["epochs"]):
         log[epoch] = {}
         for batch_idx, (X, y) in enumerate(loader):
-            optimizer.zero_grad()
+            if batch_idx % CONFIG["grad_accum_steps"] == 0:
+                optimizer.zero_grad()
+
+            last_batch = (
+                batch_idx % CONFIG["grad_accum_steps"] == CONFIG["grad_accum_steps"] - 1
+            )
+
             pred = model(X)
             loss = loss_fn(pred, y)
+
+            REDUCE_CURRENT_BATCH = last_batch
             loss.backward()
 
             log[epoch][batch_idx] = {
@@ -70,7 +88,8 @@ def main():
                 },
             }
 
-            optimizer.step()
+            if last_batch:
+                optimizer.step()
 
     torch.save(log, f"{save_path}.rank{rank}")
 
