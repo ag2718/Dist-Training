@@ -1,25 +1,19 @@
 import os
 import sys
+import json
 import torch
 import torch.distributed as dist
 from torch.nn.parallel import DistributedDataParallel as DDP
 from torch.utils.data import DataLoader
 from torch.utils.data.distributed import DistributedSampler
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
 from teacher_model import MLP
 from synth_dataset import generate_dataset
 
-CONFIG = {
-    "epochs": 3,
-    "batch_size": 16,
-    "lr": 0.01,
-    "num_samples": 256,
-    "input_dim": 8,
-    "hidden_dim": 32,
-    "output_dim": 4,
-    "num_layers": 3,
-}
+with open(os.path.join(ROOT, "config.json")) as f:
+    CONFIG = json.load(f)
 
 
 def main():
@@ -45,7 +39,9 @@ def main():
         CONFIG["output_dim"],
         CONFIG["num_layers"],
     )
-    sampler = DistributedSampler(dataset, num_replicas=1, rank=0, shuffle=False)
+    sampler = DistributedSampler(
+        dataset, num_replicas=world_size, rank=rank, shuffle=False
+    )
     loader = DataLoader(dataset, batch_size=CONFIG["batch_size"], sampler=sampler)
 
     optimizer = torch.optim.SGD(model.parameters(), lr=CONFIG["lr"])

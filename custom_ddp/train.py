@@ -1,25 +1,19 @@
 import os
 import sys
+import json
 import torch
 import torch.distributed as dist
 from torch.nn.parallel import DistributedDataParallel as DDP
 from torch.utils.data import DataLoader
 from torch.utils.data.distributed import DistributedSampler
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
 from teacher_model import MLP
 from synth_dataset import generate_dataset
 
-CONFIG = {
-    "epochs": 3,
-    "batch_size": 16,
-    "lr": 0.01,
-    "num_samples": 256,
-    "input_dim": 8,
-    "hidden_dim": 32,
-    "output_dim": 4,
-    "num_layers": 3,
-}
+with open(os.path.join(ROOT, "config.json")) as f:
+    CONFIG = json.load(f)
 
 
 def main():
@@ -37,6 +31,15 @@ def main():
         CONFIG["num_layers"],
     )
 
+    # Register gradient hooks to do all-reduce after backward on gradient
+    def all_reduce_param_grad(grad):
+        dist.all_reduce(grad, op=dist.ReduceOp.AVG)
+        return grad
+
+    for p in model.parameters():
+        p.register_hook(all_reduce_param_grad)
+    ###################
+
     dataset = generate_dataset(
         CONFIG["num_samples"],
         CONFIG["input_dim"],
@@ -44,7 +47,8 @@ def main():
         CONFIG["output_dim"],
         CONFIG["num_layers"],
     )
-    sampler = list(range(len(dataset)))
+
+    sampler = list(range(rank, len(dataset), world_size))
     loader = DataLoader(dataset, batch_size=CONFIG["batch_size"], sampler=sampler)
 
     optimizer = torch.optim.SGD(model.parameters(), lr=CONFIG["lr"])
@@ -75,4 +79,3 @@ def main():
 
 if __name__ == "__main__":
     main()
-

@@ -2,6 +2,7 @@ import os
 import sys
 import subprocess
 import torch
+import shutil
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 LOGS_DIR = os.path.join(ROOT, "logs")
@@ -56,6 +57,10 @@ def verify_cross_impl(custom_log, pytorch_log):
     return mismatches
 
 
+if os.path.exists(LOGS_DIR):
+    shutil.rmtree(LOGS_DIR)
+os.makedirs(LOGS_DIR)
+
 print("Running custom_ddp...")
 run("custom_ddp", CUSTOM_LOG)
 print("Running pytorch_ddp...")
@@ -80,4 +85,3 @@ if all_mismatches:
     sys.exit(1)
 else:
     print("PASS: params and grads match across ranks and across both implementations.")
-
